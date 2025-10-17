@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>SDGs 不塑永續-淨灘</title>
+  <style>
+    :root{ --header-h:72px; --font-main: "Noto Sans TC",system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;}
+    html,body{height:100%;margin:0;font-family:var(--font-main);background:#000;overflow:hidden}
+    /* 背景：一張有海與沙灘的照片（免版權示例） */
+    body{background: url('https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=1920&q=80') center center / cover no-repeat fixed;}
+
+    header{
+      position:fixed;left:0;right:0;top:0;height:var(--header-h);display:flex;align-items:center;justify-content:space-between;padding:12px 18px;box-sizing:border-box;z-index:40;
+      color:#042633;text-shadow:0 1px 2px rgba(255,255,255,0.6);
+      pointer-events:none;
+    }
+    .title{pointer-events:auto;font-weight:800;font-size:22px}
+    .hud{pointer-events:auto;text-align:right;font-weight:700}
+    .hud .meta{display:block;font-weight:500;font-size:13px;color:#052f3f}
+
+    /* 遊戲區，垃圾元素會放在這裡 */
+    .play-area{position:relative;padding-top:var(--header-h);height:100vh;z-index:20;overflow:hidden}
+
+    /* 垃圾樣式（ emoji ）*/
+    .trash{position:absolute;cursor:pointer;user-select:none;touch-action:manipulation;transform-origin:center center;animation:drop 1.6s ease forwards;z-index:30}
+    @keyframes drop{
+      0%{top:-18%;opacity:0;transform:translateY(-140px) rotate(var(--angle)) scale(var(--scale));}
+      75%{opacity:1; transform:translateY(6px) rotate(calc(var(--angle) + 8deg)) scale(calc(var(--scale) * 0.98));}
+      100%{opacity:1; transform:translateY(0) rotate(var(--angle)) scale(var(--scale));}
+    }
+
+    /* 分數浮動動畫 */
+    .score-float{position:absolute;color:#ffdb4d;font-weight:900;font-size:18px;text-shadow:1px 1px 2px rgba(0,0,0,0.6);pointer-events:none;animation:floatUp 900ms ease-out forwards;z-index:50}
+    @keyframes floatUp{0%{opacity:1;transform:translateY(0) scale(1)}100%{opacity:0;transform:translateY(-48px) scale(1.4)}}
+
+    /* 完成 / 輸入名稱 / 排行榜 overlay */
+    .overlay{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:linear-gradient(rgba(2,10,18,0.35), rgba(2,10,18,0.55));z-index:100}
+    .dialog{background:#fff;padding:18px;border-radius:12px;width:min(92%,540px);box-shadow:0 18px 40px rgba(0,0,0,0.45);color:#042633}
+    .dialog h2{margin:0 0 8px 0;font-size:20px}
+    .row{display:flex;gap:8px;align-items:center}
+    input[type="text"]{flex:1;padding:8px 10px;border-radius:8px;border:1px solid #d5d5d5;font-size:15px}
+    button.btn{background:#007aa3;color:#fff;padding:8px 12px;border-radius:8px;border:none;cursor:pointer}
+    .small{font-size:13px;color:#235368}
+    .rank-list{margin-top:10px}
+    .rank-item{display:flex;justify-content:space-between;padding:6px 8px;border-radius:8px;background:linear-gradient(180deg,#f7fbfd,#ecf7fb);margin-bottom:6px;font-weight:600}
+
+    /* footer hint */
+    .hint{position:fixed;left:50%;transform:translateX(-50%);bottom:10px;background:rgba(255,255,255,0.85);padding:8px 12px;border-radius:999px;font-size:13px;color:#08304b;z-index:40}
+  </style>
+</head>
+<body>
+  <header>
+    <div class="title">SDGs 不塑永續-淨灘</div>
+    <div class="hud">
+      <div>分數：<span id="score">0</span></div>
+      <div class="meta">已撿：<span id="picked">0</span>/50　用時：<span id="timer">0.0</span> 秒</div>
+    </div>
+  </header>
+
+  <div class="play-area" id="playArea" aria-hidden="false"></div>
+
+  <div class="overlay" id="overlay" role="dialog" aria-modal="true">
+    <div class="dialog" id="dialog">
+      <h2 id="completeTitle">任務成功！</h2>
+      <p class="small" id="summaryText">你已完成淨灘</p>
+
+      <div style="margin-top:8px" id="endControls">
+        <div class="row">
+          <input id="playerName" type="text" placeholder="輸入你的名字（最多 12 字）" maxlength="12" />
+          <button class="btn" id="saveBtn">儲存排行</button>
+        </div>
+      </div>
+
+      <div class="rank-list" id="rankList" aria-live="polite"></div>
+
+      <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:12px">
+        <button class="btn" id="restartBtn">重新開始</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="hint">點擊海灘上的垃圾來撿起（共 50 個）</div>
+
+<script>
+(function(){
+  // --- 配置 ---
+  const TYPES = [
+    {name:'保特瓶', emoji:'🥤', score:10},
+    {name:'紙類',   emoji:'📄', score:10},
+    {name:'餐盒',   emoji:'🍱', score:10},
+    {name:'塑膠袋', emoji:'🛍️', score:10},
+    {name:'保麗龍', emoji:'🧽', score:10},
+    {name:'飲料杯', emoji:'🥤', score:10},
+    {name:'漂流垃圾',emoji:'🪸', score:10}
+  ];
+  const TOTAL = 50;
+  const STORAGE_KEY = 'sdgs_beach_leaderboard_v1'; // localStorage key
+  // --- DOM ---
+  const playArea = document.getElementById('playArea');
+  const scoreEl = document.getElementById('score');
+  const pickedEl = document.getElementById('picked');
+  const timerEl = document.getElementById('timer');
+  const overlay = document.getElementById('overlay');
+  const playerNameInput = document.getElementById('playerName');
+  const saveBtn = document.getElementById('saveBtn');
+  const rankList = document.getElementById('rankList');
+  const restartBtn = document.getElementById('restartBtn');
+  const summaryText = document.getElementById('summaryText');
+
+  // --- state ---
+  let score = 0;
+  let picked = 0;
+  let startTime = null;
+  let elapsed = 0;
+  let timerRaf = null;
+  let gameRunning = false;
+
+  // --- utilities ---
+  function randInt(min,max){return Math.floor(Math.random()*(max-min+1))+min;}
+  function now(){return performance.now();}
+
+  // --- timer functions ---
+  function startTimer(){
+    if(gameRunning) return;
+    startTime = now();
+    gameRunning = true;
+    tick();
+  }
+  function tick(){
+    elapsed = (now() - startTime)/1000;
+    timerEl.textContent = elapsed.toFixed(1);
+    timerRaf = requestAnimationFrame(tick);
+  }
+  function stopTimer(){
+    if(timerRaf) cancelAnimationFrame(timerRaf);
+    gameRunning = false;
+  }
+
+  // --- score float (popup) ---
+  function createScoreFloat(x, y, value){
+    const f = document.createElement('div');
+    f.className = 'score-float';
+    f.textContent = `+${value}`;
+    // position relative to viewport: left/top in px
+    // adjust so text centered on x
+    f.style.left = (x - 12) + 'px';
+    f.style.top = (y - 24) + 'px';
+    document.body.appendChild(f);
+    setTimeout(()=>f.remove(),900);
+  }
+
+  // --- create a trash element ---
+  function createTrash(i){
+    const type = TYPES[randInt(0, TYPES.length-1)];
+    const el = document.createElement('div');
+    el.className = 'trash';
+    const angle = randInt(-65,65);
+    const scale = [0.8, 1, 1.4][randInt(0,2)];
+    el.style.setProperty('--angle', angle + 'deg');
+    el.style.setProperty('--scale', scale);
+    el.innerHTML = `<span style="font-size:${20*scale}px;display:inline-block">${type.emoji}</span>`;
+    // position: left% and top% in the lower half (but animation starts off-screen)
+    const left = randInt(4,92);
+    const top = randInt(56,88);
+    el.style.left = left + '%';
+    el.style.top  = top + '%';
+
+    // clicking handler
+    el.addEventListener('click', function(e){
+      // start timer on first click if not started
+      if(!gameRunning) startTimer();
+
+      if(el.dataset.picked) return;
+      el.dataset.picked = '1';
+      // visual pop
+      el.style.transition = 'transform .35s ease, opacity .35s ease';
+      el.style.transform = `scale(1.5) rotate(${angle}deg)`;
+      el.style.opacity = '0';
+      // create floating score at element center
+      const r = el.getBoundingClientRect();
+      createScoreFloat(r.left + r.width/2, r.top + r.height/2, type.score);
+
+      setTimeout(()=>{ el.remove(); }, 360);
+
+      // update scores
+      score += type.score;
+      picked += 1;
+      scoreEl.textContent = score;
+      pickedEl.textContent = picked;
+
+      // check finish
+      if(picked >= TOTAL){
+        // stop timer and show overlay
+        stopTimer();
+        showComplete();
+      }
+    });
+
+    // prevent context menu on long press
+    el.addEventListener('contextmenu', e=>e.preventDefault());
+    return el;
+  }
+
+  // --- populate game ---
+  function populate(){
+    // reset
+    playArea.innerHTML = '';
+    score = 0; picked = 0; elapsed = 0;
+    scoreEl.textContent = '0';
+    pickedEl.textContent = '0';
+    timerEl.textContent = '0.0';
+    stopTimer();
+    startTime = null;
+    // create TOTAL items
+    for(let i=0;i<TOTAL;i++){
+      const t = createTrash(i);
+      // stagger animation delay a little for variety
+      const delay = (Math.random()*1.2).toFixed(2);
+      t.style.animationDelay = `${delay}s`;
+      playArea.appendChild(t);
+    }
+  }
+
+  // --- overlay / leaderboard functions ---
+  function showComplete(){
+    // summary
+    summaryText.textContent = `分數：${score}　用時：${elapsed.toFixed(1)} 秒`;
+    // default name
+    playerNameInput.value = '';
+    renderLeaderboard();
+    overlay.style.display = 'flex';
+    playerNameInput.focus();
+  }
+
+  function loadLeaderboard(){
+    try{
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if(!raw) return [];
+      return JSON.parse(raw);
+    }catch(e){ return []; }
+  }
+  function saveLeaderboard(list){
+    try{ localStorage.setItem(STORAGE_KEY, JSON.stringify(list)); }catch(e){}
+  }
+
+  function addToLeaderboard(name, scoreVal, timeSec){
+    const list = loadLeaderboard();
+    list.push({name: name || '匿名', score: scoreVal, time: Number(timeSec)});
+    // sort: score desc, time asc
+    list.sort((a,b)=>{
+      if(b.score !== a.score) return b.score - a.score;
+      return a.time - b.time;
+    });
+    const top5 = list.slice(0,5);
+    saveLeaderboard(top5);
+    return top5;
+  }
+
+  function renderLeaderboard(){
+    const list = loadLeaderboard();
+    if(list.length === 0){
+      rankList.innerHTML = '<div class="small">目前還沒有排行，成為第一位吧！</div>';
+      return;
+    }
+    rankList.innerHTML = '';
+    list.forEach((item, idx)=>{
+      const el = document.createElement('div');
+      el.className = 'rank-item';
+      el.innerHTML = `<div>#${idx+1} ${escapeHtml(item.name)}</div><div>${item.score} 分 / ${Number(item.time).toFixed(1)}s</div>`;
+      rankList.appendChild(el);
+    });
+  }
+
+  // small sanitiser for names
+  function escapeHtml(s){
+    return String(s).replace(/[&<>"']/g, c=>'&#'+c.charCodeAt(0)+';');
+  }
+
+  // --- event bindings ---
+  saveBtn.addEventListener('click', ()=>{
+    const nm = playerNameInput.value.trim().slice(0,12);
+    const top = addToLeaderboard(nm || '匿名', score, elapsed.toFixed(1));
+    renderLeaderboard();
+    // disable save button after save to avoid duplicates
+    saveBtn.disabled = true;
+    saveBtn.textContent = '已儲存';
+  });
+
+  restartBtn.addEventListener('click', ()=>{
+    overlay.style.display = 'none';
+    saveBtn.disabled = false;
+    saveBtn.textContent = '儲存排行';
+    populate();
+  });
+
+  // allow pressing Enter in name field to save
+  playerNameInput.addEventListener('keydown', (e)=>{
+    if(e.key === 'Enter'){ e.preventDefault(); saveBtn.click(); }
+  });
+
+  // initialize
+  populate();
+  renderLeaderboard();
+
+  // Accessibility: close overlay with Escape
+  document.addEventListener('keydown', (e)=>{
+    if(e.key === 'Escape' && overlay.style.display === 'flex'){
+      overlay.style.display = 'none';
+    }
+  });
+
+})();
+</script>
+</body>
+</html>
